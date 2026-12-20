@@ -53,17 +53,19 @@ export function sharedFitness(result: SandboxResult, nicheSize: number, strength
 
 /**
  * Picks survivors by shared fitness, after first reserving a slot for the champion of each of the
- * best `floor` niches so minority archetypes always get to reproduce.
+ * best `floor` niches so minority archetypes always get to reproduce. Reserved champions come first
+ * and are kept even when they exceed `survivorCount`.
  */
 export function selectSurvivors(results: SandboxResult[], survivorCount: number, floor: number, strength: number): SandboxResult[] {
   const counts = countArchetypes(results.map((r) => r.genome));
+  const reserved = Math.min(floor, Object.keys(counts).length);
   const ranked = [...results].sort((a, b) =>
     sharedFitness(b, counts[b.genome.archetype], strength) - sharedFitness(a, counts[a.genome.archetype], strength));
 
   const picked: SandboxResult[] = [];
   const seenNiches = new Set<string>();
   for (const result of ranked) {
-    if (picked.length >= Math.min(floor, survivorCount)) break;
+    if (picked.length >= reserved) break;
     if (seenNiches.has(result.genome.archetype)) continue;
     seenNiches.add(result.genome.archetype);
     picked.push(result);
@@ -182,7 +184,12 @@ export async function evolveOSFeature(
     onGeneration?.(generation, best);
 
     const survivors = selectSurvivors(results, survivorCount, floor, sharing).map((entry) => entry.genome);
+    const reservedNiches = Math.min(floor, Object.keys(countArchetypes(results.map((r) => r.genome))).length);
     let nextPopulation: Genome[] = [];
+
+    for (let i = 0; i < reservedNiches && nextPopulation.length < config.populationSize; i++) {
+      nextPopulation.push(evolveGenome(survivors[i], config.heresy, config.emotionIntensity, rng));
+    }
 
     while (nextPopulation.length < config.populationSize) {
       const parent = survivors[Math.floor(rng() * survivors.length)];
