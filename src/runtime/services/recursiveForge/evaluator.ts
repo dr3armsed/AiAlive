@@ -124,6 +124,7 @@ export function passesVerification(analysis: ArtifactAnalysis): boolean {
   return !!run
     && run.parseOk
     && run.loadOk
+    && run.errors.length === 0
     && analysis.static.forbidden.length === 0
     && analysis.conformance === 1
     && analysis.testsPassed === analysis.testsTotal
