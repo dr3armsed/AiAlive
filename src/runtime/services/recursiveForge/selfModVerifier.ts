@@ -31,8 +31,25 @@ export function extractCodeBlocks(text: string): CodeBlock[] {
   return blocks;
 }
 
-function isTestBlock(block: CodeBlock): boolean {
-  return /\btest\s*\(/.test(block.code) && /\bassert\./.test(block.code);
+function bracketDelta(line: string): number {
+  const stripped = line.replace(/(["'`])(?:\\.|(?!\1).)*\1/g, '').replace(/\/\/.*$/, '');
+  return (stripped.match(/[([{]/g)?.length ?? 0) - (stripped.match(/[)\]}]/g)?.length ?? 0);
+}
+
+/** Separates top-level `test(...)` calls from implementation code inside one fenced block. */
+export function splitTests(code: string): { code: string; tests: string } {
+  const codeLines: string[] = [];
+  const testLines: string[] = [];
+  let depth = 0;
+  for (const line of code.split('\n')) {
+    if (depth > 0 || /^test\s*\(/.test(line)) {
+      testLines.push(line);
+      depth = Math.max(0, depth + bracketDelta(line));
+    } else {
+      codeLines.push(line);
+    }
+  }
+  return { code: codeLines.join('\n').trim(), tests: testLines.join('\n').trim() };
 }
 
 /** Rewrites ES module `export` syntax to CommonJS assignments the sandbox understands. */
@@ -94,8 +111,9 @@ export async function verifySelfModification(
   for (const block of unsupported) reasons.push(`unsupported-language:${block.lang}`);
 
   const jsBlocks = blocks.filter((b) => JS_LANGS.has(b.lang));
-  const testBlocks = jsBlocks.filter(isTestBlock);
-  const codeBlocks = jsBlocks.filter((b) => !isTestBlock(b));
+  const parts = jsBlocks.map((b) => ({ lang: b.lang, ...splitTests(b.code) }));
+  const testBlocks = parts.filter((b) => b.tests).map((b) => ({ lang: b.lang, code: b.tests }));
+  const codeBlocks = parts.filter((b) => b.code).map((b) => ({ lang: b.lang, code: b.code }));
   if (!codeBlocks.length && !unsupported.length) reasons.push('only tests produced, no implementation');
 
   const evaluator = options.evaluator ?? new CodeAnalysisEvaluator({ sandbox: selectSandbox() });
