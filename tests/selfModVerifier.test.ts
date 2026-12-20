@@ -120,12 +120,12 @@ test('Genco verifier pass sets flags, records reasons and keeps the unverified c
   assert.equal(s.neuralBus.at(-1).event, 'self.modification_failed');
 });
 
-test('export lists and mixed code+test fences are verified', async () => {
+test('export lists verify; mixed or test-only fences never verify', async () => {
   const exportList = [
     '```js',
+    'export { decay, half as halve };',
     'function decay(c, e, h) { return h <= 0 ? c : c * Math.pow(0.5, e / h); }',
     'const half = (c) => c / 2;',
-    'export { decay, half as halve };',
     '```',
     '```js',
     "test('list export', () => { assert.equal(decay(0.8, 10, 10), 0.4); assert.equal(module.exports.halve(1), 0.5); });",
@@ -135,50 +135,34 @@ test('export lists and mixed code+test fences are verified', async () => {
   assert.equal(listed.verified, true, listed.reasons.join());
   assert.equal(listed.testsPassed, 1);
 
-  const mixed = [
-    '```js',
-    'export function double(x) { return x * 2; }',
-    "test('doubles', () => {",
-    '  assert.equal(double(2), 4);',
-    '});',
-    '```',
-  ].join('\n');
+  const mixed = '```js\nexport function double(x) { return x * 2; }\ntest("doubles", () => {\n  assert.equal(double(2), 5);\n});\n```';
   const both = await verifySelfModification(mixed, { evaluator });
-  assert.equal(both.verified, true, both.reasons.join());
-  assert.equal(both.testsPassed, 1);
+  assert.equal(both.verified, false);
+  assert.ok(both.reasons.some((r) => r.startsWith('mixed-code-and-tests')), both.reasons.join());
 
-  const brokenTests = await verifySelfModification(mixed.replace('assert.equal(double(2), 4);', 'assert.equal(double(2), 4;'), { evaluator });
+  const testsOnly = await verifySelfModification('```js\ntest("trivially", () => { assert.ok(true); });\n```', { evaluator });
+  assert.equal(testsOnly.verified, false);
+  assert.ok(testsOnly.reasons.includes('only tests produced, no implementation'));
+
+  const brokenTests = await verifySelfModification(exportList.replace("assert.equal(decay(0.8, 10, 10), 0.4);", "assert.equal(decay(0.8, 10, 10), 0.4;"), { evaluator });
   assert.equal(brokenTests.verified, false);
-  assert.ok(brokenTests.reasons.some((r) => r.startsWith('error:')), brokenTests.reasons.join());
+  assert.ok(brokenTests.reasons.some((r) => r.startsWith('error:tests-parse')), brokenTests.reasons.join());
 });
 
-test('test fences keep their fixtures; inline tests may be indented or contain regex parens', async () => {
-  const fixture = [
+test('test fences keep their fixtures; regex .test() helpers stay in implementation scope', async () => {
+  const response = [
     '```js',
-    'export const tag = (s) => s.replace(/(\\w+)/, "[$1]");',
+    'const isWord = (s) => /^(\\w+)$/.test(s);',
     '```',
     '```js',
-    "const input = 'hello world';",
-    "test('tags first word', () => { assert.equal(tag(input), '[hello] world'); });",
+    'export const tag = (s) => (isWord(s) ? `[${s}]` : s);',
     '```',
-  ].join('\n');
-  const fx = await verifySelfModification(fixture, { evaluator });
-  assert.equal(fx.verified, true, fx.reasons.join());
-
-  const inline = [
     '```js',
-    'export { tag };',
-    'const tag = (s) => s.replace(/(\\w+)/, "[$1]");',
-    'if (true) {',
-    "  test('indented (regex) test', () => { assert.equal(tag('a b'), '[a] b'); });",
-    '}',
+    "const input = 'hello';",
+    "test('tags (single) words', () => { assert.equal(tag(input), '[hello]'); assert.equal(tag('a b'), 'a b'); });",
     '```',
   ].join('\n');
-  const inl = await verifySelfModification(inline, { evaluator });
-  assert.equal(inl.verified, true, inl.reasons.join());
-  assert.equal(inl.testsPassed, 1);
-
-  const noExport = '```js\nfunction triple(x) { return x * 3; }\ntest("triples", () => { assert.equal(triple(2), 6); });\n```';
-  const ne = await verifySelfModification(noExport, { evaluator });
-  assert.equal(ne.verified, true, ne.reasons.join());
+  const result = await verifySelfModification(response, { evaluator });
+  assert.equal(result.verified, true, result.reasons.join());
+  assert.equal(result.testsPassed, 1);
 });
