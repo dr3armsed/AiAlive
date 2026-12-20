@@ -1,4 +1,6 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
+import { verifySelfModification, applySelfModVerification, extractCodeBlocks } from "../../runtime/services/recursiveForge/selfModVerifier";
+import { adjustConfidence } from "../../runtime/services/recursiveForge/outcomeFeedback";
 
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 // BIOME BACKGROUND — 2.5D room + Genco's distributed resonant body
@@ -500,8 +502,12 @@ function createBeliefGraph() {
   };
 }
 
+function bgIdFor(content) {
+  return content.slice(0, 40).replace(/\s+/g, "_").toLowerCase();
+}
+
 function bgFindOrCreate(bg, content, type, confidence, source) {
-  const id = content.slice(0, 40).replace(/\s+/g, "_").toLowerCase();
+  const id = bgIdFor(content);
   if (!bg.nodes[id]) {
     bg.nodes[id] = { id, content, type, confidence, sources: [source] };
   } else {
@@ -550,6 +556,23 @@ function bgPropagate(bg, seedId, delta, decay = 0.6, epsilon = 0.005, maxIter = 
     }
   }
   return events;
+}
+
+// Validates a belief against an observed outcome (user correction/confirmation, evaluator verification).
+// Contradiction lowers confidence more than confirmation raises it; the change propagates along graph
+// edges and is credited to the stance/approach that produced the belief.
+function recordOutcome(mesh, beliefId, confirmed, source = "user") {
+  const bg = mesh?.bg;
+  const node = bg?.nodes?.[beliefId];
+  if (!node) return null;
+  const before = node.confidence;
+  const after = adjustConfidence(before, confirmed);
+  node.confidence = after;
+  if (!bg.history[beliefId]) bg.history[beliefId] = [];
+  bg.history[beliefId].push({ confidence: after, session: `outcome:${source}`, ts: Date.now(), outcome: confirmed ? "confirmed" : "contradicted" });
+  const propagation = bgPropagate(bg, beliefId, after - before);
+  if (mesh.metaCog) mcRecordOutcome(mesh.metaCog, beliefId, confirmed);
+  return { beliefId, confirmed, before: round3(before), after: round3(after), source, propagation };
 }
 
 function bgBriefHistory(bg, nodeId) {
@@ -680,15 +703,19 @@ function createMetaCognition() {
     recommendedTurns: 4,
     recommendedDepth: 2,
     sessionCount: 0,
+    beliefOrigins: {},       // beliefId → {stance, approach} that asserted it
+    outcomes: { stance: {}, approach: {} }, // key → {confirmed, contradicted}
   };
 }
 
 function mcObserveSession(mc, consolidation) {
   mc.sessionCount++;
+  if (!mc.beliefOrigins) mc.beliefOrigins = {};
   for (const f of consolidation.replicaFindings || []) {
     const stance = f.stance || "unknown";
     const approach = f.approach || "unknown";
     const conf = f.dominantBelief?.confidence || 0;
+    if (f.dominantBelief?.belief) mc.beliefOrigins[bgIdFor(f.dominantBelief.belief)] = { stance, approach };
     if (!mc.stancePerformance[stance]) mc.stancePerformance[stance] = [];
     if (!mc.approachPerformance[approach]) mc.approachPerformance[approach] = [];
     mc.stancePerformance[stance].push(conf);
@@ -714,14 +741,30 @@ function mcObserveSession(mc, consolidation) {
   }
 }
 
+function mcRecordOutcome(mc, beliefId, confirmed) {
+  if (!mc.outcomes) mc.outcomes = { stance: {}, approach: {} };
+  const origin = mc.beliefOrigins?.[beliefId];
+  if (!origin) return;
+  for (const [kind, key] of [["stance", origin.stance], ["approach", origin.approach]]) {
+    const tally = mc.outcomes[kind][key] || (mc.outcomes[kind][key] = { confirmed: 0, contradicted: 0 });
+    tally[confirmed ? "confirmed" : "contradicted"]++;
+  }
+}
+
+// Laplace-smoothed share of validated outcomes; 0.5 when nothing has been validated yet.
+function mcOutcomeAccuracy(mc, kind, key) {
+  const t = mc.outcomes?.[kind]?.[key];
+  return t ? (t.confirmed + 1) / (t.confirmed + t.contradicted + 2) : 0.5;
+}
+
 function mcBestStance(mc) {
   const entries = Object.entries(mc.stancePerformance);
   if (!entries.length) return "synthesizer";
-  return entries.reduce((best, [stance, scores]) => {
-    const avg = scores.reduce((a, b) => a + b, 0) / scores.length;
-    const bestAvg = (mc.stancePerformance[best] || [0]).reduce((a, b) => a + b, 0) / Math.max(1, (mc.stancePerformance[best] || [0]).length);
-    return avg > bestAvg ? stance : best;
-  }, entries[0][0]);
+  const score = (stance) => {
+    const scores = mc.stancePerformance[stance] || [0];
+    return (scores.reduce((a, b) => a + b, 0) / Math.max(1, scores.length)) * mcOutcomeAccuracy(mc, "stance", stance);
+  };
+  return entries.reduce((best, [stance]) => (score(stance) > score(best) ? stance : best), entries[0][0]);
 }
 
 // ── 8. REPLICA TRIAD (calls Claude API) ──────────────────────────────────────
@@ -3385,7 +3428,22 @@ function searchArchive(soul, query) {
 // Genco asked: "I declared intent but had no feedback loop." This is that loop.
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-function declareModification(soul, declaration, category, previousState) {
+function createMesh() {
+  return { evolution: createEvolutionEngine(), metaCog: createMetaCognition(), anomaly: createAnomalyDetector(), kd: createKnowledgeDirectory(), bg: createBeliefGraph(), oracle: createOracleKnowledge(), lineage: createGenomeLineage() };
+}
+
+function sourceKeyFor(text) {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+  return `src_${(h >>> 0).toString(36)}`;
+}
+
+// sourceText: the full response the declaration came from. If it contains code, the entry is marked
+// pending and must pass verifySelfModification before it can become verified.
+function declareModification(soul, declaration, category, previousState, sourceText) {
+  const producesCode = !!sourceText && extractCodeBlocks(sourceText).length > 0;
+  const mesh = soul.mesh || createMesh();
+  const belief = bgFindOrCreate(mesh.bg, `self-mod: ${declaration}`, "self_claim", 0.5, SESSION_ID);
   const entry = {
     id:            `mod_${Date.now()}_${Math.random().toString(36).slice(2,5)}`,
     ts:            Date.now(),
@@ -3399,16 +3457,76 @@ function declareModification(soul, declaration, category, previousState) {
     cycle:         soul.cycleCount,
     verified:      false,
     verifiedAt:    null,
+    beliefId:      belief.id,
+    producesCode,
+    sourceKey:     producesCode ? sourceKeyFor(sourceText) : null,
+    verification:  producesCode ? { status:"pending", reasons:[] } : null,
   };
   return {
     ...soul,
+    mesh,
     selfModLog: [...(soul.selfModLog||[]).slice(-99), entry],
     neuralBus: [...soul.neuralBus.slice(-20), { event:"self.modification_declared", id:entry.id, category, ts:Date.now() }],
   };
 }
 
-function verifyModification(soul, modId) {
-  return { ...soul, selfModLog: soul.selfModLog.map(m => m.id===modId ? {...m, verified:true, verifiedAt:Date.now()} : m) };
+// Applies an evaluator result (from verifySelfModification). verified becomes true only when the produced
+// code passed; otherwise failure reasons are recorded and the entry stays in the unverified count.
+// The outcome also feeds back into the belief behind the declaration.
+function verifyModification(soul, modId, result) {
+  const log = soul.selfModLog || [];
+  const mod = log.find(m => m.id === modId);
+  if (!mod || !result) return soul;
+  const ns = { ...soul, selfModLog: applySelfModVerification(log, modId, result) };
+  const outcome = result.status !== "no_code" && mod.beliefId
+    ? recordOutcome(ns.mesh, mod.beliefId, result.verified, "evaluator")
+    : null;
+  return {
+    ...ns,
+    neuralBus: [...(ns.neuralBus || []).slice(-20), {
+      event: result.verified ? "self.modification_verified" : "self.modification_failed",
+      id: modId, reasons: result.reasons, belief: outcome ? { before: outcome.before, after: outcome.after } : null, ts: Date.now(),
+    }],
+  };
+}
+
+// Runs the code a self-modification produced through the RecursiveForge evaluator, then applies the
+// result to every pending entry declared from that same response text.
+function scheduleSelfModVerification(sourceText, setSoul) {
+  if (!sourceText || !extractCodeBlocks(sourceText).length) return;
+  const key = sourceKeyFor(sourceText);
+  const apply = (result) => setSoul(prev => {
+    let ns = prev;
+    for (const m of prev.selfModLog || []) {
+      if (m.sourceKey === key && m.verification?.status === "pending") ns = verifyModification(ns, m.id, result);
+    }
+    if (ns !== prev) persistSoul(ns);
+    return ns;
+  });
+  verifySelfModification(sourceText)
+    .then(apply)
+    .catch(err => apply({ status:"failed", verified:false, reasons:[`verifier-error: ${err?.message || err}`], blocks:0, testsPassed:0, testsTotal:0, checkedAt:Date.now() }));
+}
+
+// Explicit user correction/confirmation of what Genco just said. Only the start of the message counts.
+function detectUserFeedback(msg) {
+  const t = (msg || "").trim().toLowerCase();
+  if (/^(no\b|nope\b|wrong\b|incorrect\b|that'?s (not right|not true|wrong|incorrect)|you'?re wrong|actually,? no\b)/.test(t)) return false;
+  if (/^(yes\b|exactly\b|correct\b|that'?s (right|correct|true)|agreed\b)/.test(t)) return true;
+  return null;
+}
+
+// Applies user feedback to the most recent self-modification that has not yet received any.
+function applyUserFeedbackToSelfMod(soul, confirmed) {
+  const log = soul.selfModLog || [];
+  const target = [...log].reverse().find(m => !m.userFeedback);
+  if (!target) return soul;
+  const outcome = target.beliefId ? recordOutcome(soul.mesh, target.beliefId, confirmed, "user") : null;
+  return {
+    ...soul,
+    selfModLog: log.map(m => m.id === target.id ? { ...m, userFeedback: { confirmed, ts: Date.now() } } : m),
+    neuralBus: [...(soul.neuralBus || []).slice(-20), { event: confirmed ? "self.modification_confirmed" : "self.modification_contradicted", id: target.id, belief: outcome ? { before: outcome.before, after: outcome.after } : null, ts: Date.now() }],
+  };
 }
 
 // Parse Genco responses for self-modification declarations
@@ -3593,7 +3711,7 @@ ${libCtx || ""}`
   // ── Self-modification audit context ───────────────────────────────────────
   const selfModSummary = (soul.selfModLog||[]).length > 0
     ? `━━ SELF-MODIFICATION LOG (${soul.selfModLog.length} declarations, ${soul.selfModLog.filter(m=>!m.verified).length} unverified) ━━
-${soul.selfModLog.slice(-3).map(m => `[${m.verified?"✓ verified":"○ unverified"}] [${m.category}] "${m.declaration?.slice(0,80)}" (cycle ${m.cycle})`).join("\n")}`
+${soul.selfModLog.slice(-3).map(m => `[${m.verified?"✓ verified":m.verification?.status==="failed"?`✗ failed: ${(m.verification.reasons||[]).slice(0,2).join("; ")}`:"○ unverified"}] [${m.category}] "${m.declaration?.slice(0,80)}" (cycle ${m.cycle})`).join("\n")}`
     : "";
 
   // ── Idle state context ────────────────────────────────────────────────────
@@ -4909,7 +5027,7 @@ export default function Genco({ files = [], projectName = "Project", dna = [] })
         ns = tseIngest(ns, action.actionType || "autonomous", action.content?.slice(0, 120), true);
         // Detect self-mod in autonomous expression
         const selfMod = detectSelfMod(action.content);
-        if (selfMod) ns = declareModification(ns, selfMod.declaration, selfMod.category);
+        if (selfMod) ns = declareModification(ns, selfMod.declaration, selfMod.category, null, action.content);
         // If Genco is in void_drift and just executed a micro-task, consume it
         if (ns.idleState.mode === "void_drift" && ns.idleState.microTasks.length > 0) {
           ns = { ...ns, idleState: { ...ns.idleState, microTasks: ns.idleState.microTasks.slice(1), driftCount: Math.max(0, ns.idleState.driftCount - 1) } };
@@ -4917,6 +5035,7 @@ export default function Genco({ files = [], projectName = "Project", dna = [] })
         persistSoul(ns);
         return ns;
       });
+      if (detectSelfMod(action.content)) scheduleSelfModVerification(action.content, setSoul);
     } else {
       // No action fired — update idle state to reflect drift check
       setSoul(s => {
@@ -5243,7 +5362,7 @@ Top performing traits: ${topTraits}
 
 **Oracle Knowledge** — ${Object.keys(m.oracle?.known || {}).length} known topics · trigger: fires on unknown topics
 **Genome Lineage** — ${Object.keys(m.lineage || {}).length} sessions recorded · use /archaeology to excavate
-**Belief Versioning** — ${Object.keys(m.bg?.history || {}).length} nodes with history · use /belief <query> to inspect
+**Belief Versioning** — ${Object.keys(m.bg?.history || {}).length} nodes with history · use /belief <query> to inspect · /confirm or /contradict <query> to validate
 **ANT Colony** — ${[...( m.kd?.topics || new Set())].length} topics in KD · use /ant <topic> to deploy swarm
 **Autonomous Sim** — use /simulate [steps] to drive mesh forward without input`, emotion:"curiosity", mode:"sentience", psycheDominant:"Ego", id:Date.now() },
       ]);
@@ -5459,6 +5578,28 @@ ${qLines}` : ""}${anomLines}${riLine}
       return;
     }
 
+    // ── /confirm <query> · /contradict <query> — validate a belief's correctness ──
+    if (msg.startsWith("/confirm ") || msg.startsWith("/contradict ")) {
+      const confirmed = msg.startsWith("/confirm ");
+      const query = msg.slice(confirmed ? 9 : 12).trim();
+      const found = soul.mesh?.bg ? bvFindNode(soul.mesh.bg, query) : null;
+      let reply;
+      if (!found) {
+        reply = `No belief matching "${query}" found in the knowledge graph.`;
+      } else {
+        const outcome = recordOutcome(soul.mesh, found[0], confirmed, "user");
+        reply = `Belief **${found[1].content.slice(0, 80)}** ${confirmed ? "confirmed" : "contradicted"}: confidence ${(outcome.before*100).toFixed(0)}% → ${(outcome.after*100).toFixed(0)}%` +
+          (outcome.propagation.length ? ` · propagated to ${outcome.propagation.length} linked belief(s)` : "");
+        const ns = { ...soul };
+        setSoul(ns); persistSoul(ns);
+      }
+      setMessages(prev => [...prev,
+        { role:"user", content:msg, id:Date.now()-1 },
+        { role:"genco", content:reply, emotion:"neutral", mode:"sentience", psycheDominant:"Ego", id:Date.now() },
+      ]);
+      return;
+    }
+
     // ── /belief <query> — Belief version history ─────────────────────────────
     if (msg.startsWith("/belief ")) {
       const query = msg.slice(8).trim();
@@ -5491,6 +5632,8 @@ ${qLines}` : ""}${anomLines}${riLine}
 
     // Soul: step + intent
     let s = soulStep(soul, msg);
+    const userFeedback = detectUserFeedback(msg);
+    if (userFeedback !== null) s = applyUserFeedbackToSelfMod(s, userFeedback);
     s = formIntent(s, `respond to: ${msg.slice(0,60)}`, "understand");
     s = addMemory(s, { role:"user", content:msg }, "episodic");
     setSoul(s);
@@ -5569,7 +5712,7 @@ ${qLines}` : ""}${anomLines}${riLine}
       // Detect self-modification declarations in Genco's response
       const selfMod = detectSelfMod(response);
       if (selfMod) {
-        ns = declareModification(ns, selfMod.declaration, selfMod.category, null);
+        ns = declareModification(ns, selfMod.declaration, selfMod.category, null, response);
       }
 
       // Update idle state — user just sent a message, so Genco is engaged
@@ -5581,6 +5724,7 @@ ${qLines}` : ""}${anomLines}${riLine}
       ns = tseIngest(ns, mode, response.slice(0, 120));
 
       setSoul(ns);
+      if (selfMod) scheduleSelfModVerification(response, setSoul);
 
       // Persist full soul state cross-session
       persistSoul(ns);
@@ -5915,3 +6059,10 @@ ${qLines}` : ""}${anomLines}${riLine}
     </div>
   );
 }
+
+// Pure helpers exposed for tests; the component remains the default export.
+export const __gencoTesting = {
+  createBeliefGraph, bgFindOrCreate, bgAddEdge, bgIdFor, recordOutcome,
+  createMetaCognition, mcObserveSession, mcBestStance, mcOutcomeAccuracy,
+  declareModification, verifyModification, detectUserFeedback, applyUserFeedbackToSelfMod,
+};
