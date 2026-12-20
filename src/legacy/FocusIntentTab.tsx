@@ -1,6 +1,6 @@
 
 import React from 'react';
-import { Egregore } from '../../types';
+import { Egregore } from './root/types';
 import { AgentMind } from '../../core/agentMind';
 
 type Props = {

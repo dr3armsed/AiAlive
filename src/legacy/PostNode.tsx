@@ -1,5 +1,5 @@
 import React from 'react';
-import { ForumPost } from '../../types';
+import { ForumPost } from './root/types';
 import { EGREGORE_COLORS } from '../common';
 
 type PostNodeProps = {

@@ -68,6 +68,21 @@ export interface Genome {
 
 export type ComponentTarget = 'fileManager' | 'windowSystem' | 'memoryManager' | 'fullOS' | 'feature';
 
+/**
+ * Executable payload of a compiled component. `code` is a CommonJS-style script body
+ * (assigns to `exports` / `module.exports`); `tests` registers cases via `test(name, fn)`
+ * and receives the loaded module as `mod` plus a minimal `assert`.
+ */
+export interface GeneratedArtifact {
+  language: 'js';
+  code: string;
+  tests?: string;
+  /** Export names that must exist and be functions for the artifact to be considered conformant. */
+  expectedExports: string[];
+  /** Methods the object returned by `expectedExports[0]()` must expose (factory contract). */
+  expectedMethods?: string[];
+}
+
 export interface CompiledComponent {
   target: ComponentTarget;
   version: string;
@@ -79,6 +94,7 @@ export interface CompiledComponent {
     maxMemoryMb: number;
     netAccess: 'none' | 'restricted' | 'full';
   };
+  artifact?: GeneratedArtifact;
 }
 
 export interface SandboxTelemetry {
@@ -88,6 +104,8 @@ export interface SandboxTelemetry {
   safety: number;
   explainability: number;
   regressions: string[];
+  /** Present when the telemetry came from executing the component's artifact. */
+  analysis?: import('./evaluator').ArtifactAnalysis;
 }
 
 export interface SandboxResult {
@@ -107,11 +125,42 @@ export interface EvolutionConfig {
   emotionIntensity: number;
   sandboxGB: number;
   seed?: number;
+  /**
+   * Minimum number of distinct `genome.archetype` values kept in every generation
+   * (clamped to the number of known archetypes and the population size). Defaults to 3.
+   * Set to 1 to disable the floor.
+   */
+  diversityFloor?: number;
+  /**
+   * Fitness-sharing strength used for selection: shared = raw / (1 + strength * (nicheSize - 1)).
+   * 0 disables sharing. Defaults to 0.5.
+   */
+  fitnessSharing?: number;
+  /** Elite genomes retained per archetype lineage across generations. Defaults to 3. */
+  lineageSize?: number;
+}
+
+export interface EvolutionHistoryEntry {
+  generation: number;
+  bestScore: number;
+  archetype: string;
+  distinctArchetypes: number;
+  archetypeCounts: Record<string, number>;
+}
+
+export interface LineageEntry {
+  signature: string;
+  generation: number;
+  totalScore: number;
 }
 
 export interface EvolutionSummary {
   best: SandboxResult;
-  history: Array<{ generation: number; bestScore: number; archetype: string }>;
+  history: EvolutionHistoryEntry[];
+  /** Best result ever seen per archetype, so differentiated niches survive past the global winner. */
+  nicheChampions: Record<string, SandboxResult>;
+  /** Per-archetype elite lineage (best first). */
+  lineages: Record<string, LineageEntry[]>;
 }
 
 export interface PulseOptions {

@@ -1,6 +1,6 @@
 
 import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { Attachment } from '../../types';
+import { Attachment } from './root/types';
 import { AttachmentPreview } from '../common';
 
 // --- Helper Components & Data ---

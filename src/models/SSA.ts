@@ -6,7 +6,7 @@ import * as DnaManager from '../../digital_dna/replica_manager';
 import { Crucible } from "./Crucible";
 import { Phylogeny } from "./Phylogeny";
 import { generateSSAPatchNotes } from "../../services/geminiServices/index";
-import { TeleologyVector, SSAPatchReport } from "../../types";
+import { TeleologyVector, SSAPatchReport } from "../legacy/root/types";
 import { InstructionKey } from "../../digital_dna/instructions";
 
 /**

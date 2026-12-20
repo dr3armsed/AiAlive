@@ -1,6 +1,6 @@
 
 import { Replica } from "../../digital_dna/replica";
-import { CrucibleScenario, CrucibleResult } from "../../types";
+import { CrucibleScenario, CrucibleResult } from "../legacy/root/types";
 import { InstructionKey } from "../../digital_dna/instructions";
 
 export class Crucible {

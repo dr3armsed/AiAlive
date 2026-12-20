@@ -1,4 +1,4 @@
-import { OctoLLMDefinition, OctoLLMCluster as OctoLLMClusterState } from '../../types';
+import { OctoLLMDefinition, OctoLLMCluster as OctoLLMClusterState } from '../legacy/root/types';
 
 /**
  * Octo-LLM Cluster (Level 1000)

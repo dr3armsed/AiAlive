@@ -1,3 +1,4 @@
+import { generateFeatureArtifact } from './codegen';
 import { clamp, randomBetween } from './rng';
 import type { CompiledComponent, ComponentTarget, Genome, NAUnit, Rng } from './types';
 
@@ -203,7 +204,7 @@ export function compileGenomeToComponent(genome: Genome, target: ComponentTarget
     traits.compositor = creativity > 0.75 ? 'predictive' : 'deterministic';
   }
 
-  return {
+  const component: CompiledComponent = {
     target,
     version: `NAOS-${genome.generation}`,
     archetype: genome.archetype,
@@ -215,6 +216,8 @@ export function compileGenomeToComponent(genome: Genome, target: ComponentTarget
       netAccess: values > 0.8 ? 'none' : 'restricted',
     },
   };
+  component.artifact = generateFeatureArtifact(component);
+  return component;
 }
 
 export function calculateCoherence(units: Record<string, NAUnit>): number {
@@ -239,6 +242,76 @@ export function evaluateSynergies(units: Record<string, NAUnit>): string[] {
     if (rule.when(units)) rule.grants.forEach((tag) => set.add(tag));
   }
   return [...set];
+}
+
+export const ARCHETYPES = ['PixelKeeper', 'Ouroboros', 'ResonantMonad', 'ArchitectSage', 'EmergentHybrid'] as const;
+export type Archetype = typeof ARCHETYPES[number];
+
+/**
+ * Pushes a genome's traits into the region of trait space that `determineArchetype` maps to
+ * `archetype`, keeping small RNG jitter so niche founders are not clones. Used to re-seed niches
+ * that have gone extinct. Returns a new genome; check `.archetype` to confirm the steer landed.
+ */
+export function steerGenomeToArchetype(genome: Genome, archetype: string, rng: Rng = Math.random): Genome {
+  const next: Genome = structuredClone(genome);
+  const units = next.units;
+  const unit = (domain: string): NAUnit => {
+    if (!units[domain]) units[domain] = parseNAUnit(`${domain}5`)!;
+    return units[domain];
+  };
+  const jitter = () => randomBetween(-0.03, 0.03, rng);
+  const all = Object.values(units);
+
+  switch (archetype) {
+    case 'PixelKeeper':
+      all.forEach((u) => {
+        u.stability = clamp(Math.max(u.stability, 0.92) + jitter(), 0.89, 1);
+        u.persistence = clamp(Math.max(u.persistence, 0.9) + jitter(), 0.87, 1);
+        u.mutation = clamp(Math.min(u.mutation, 0.15) + jitter());
+      });
+      unit('Z').stability = clamp(0.93 + jitter(), 0.85, 1);
+      break;
+    case 'Ouroboros':
+      all.forEach((u) => {
+        u.mutation = clamp(Math.max(u.mutation, 0.86) + jitter(), 0.82, 1);
+        u.stability = clamp(Math.min(u.stability, 0.35) + jitter());
+      });
+      break;
+    case 'ResonantMonad':
+      all.forEach((u) => {
+        u.mutation = clamp(Math.min(u.mutation, 0.5) + jitter());
+        u.stability = clamp(Math.min(u.stability, 0.72) + jitter());
+      });
+      unit('Q').mutation = clamp(0.9 + jitter(), 0.84, 1);
+      break;
+    case 'ArchitectSage':
+      all.forEach((u) => {
+        u.mutation = clamp(Math.min(u.mutation, 0.5) + jitter());
+        u.stability = clamp(Math.min(u.stability, 0.72) + jitter());
+      });
+      unit('Q').mutation = clamp(Math.min(unit('Q').mutation, 0.6));
+      unit('C').gen = Math.max(8, unit('C').gen);
+      unit('V').stability = clamp(0.86 + jitter(), 0.76, 1);
+      break;
+    default:
+      all.forEach((u) => {
+        u.mutation = clamp(Math.min(Math.max(u.mutation, 0.3), 0.55) + jitter());
+        u.stability = clamp(Math.min(Math.max(u.stability, 0.45), 0.7) + jitter());
+      });
+      unit('Q').mutation = clamp(Math.min(unit('Q').mutation, 0.6));
+      unit('C').gen = Math.min(6, unit('C').gen);
+      break;
+  }
+
+  for (const u of Object.values(units)) {
+    u.phase = u.gen === 0 ? 'transcendent' : u.mutation > 0.72 ? 'volatile' : 'stable';
+  }
+  next.synergies = evaluateSynergies(units);
+  next.coherence = calculateCoherence(units);
+  next.volatility = calculateVolatility(units);
+  next.archetype = determineArchetype(next.coherence, next.volatility, units);
+  next.signature = newSignature(`GEN${next.generation}-NICHE`, rng);
+  return next;
 }
 
 export function determineArchetype(

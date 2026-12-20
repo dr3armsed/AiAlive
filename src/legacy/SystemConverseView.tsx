@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { SystemChatMessage } from '../../types';
+import { SystemChatMessage } from './root/types';
 import { AgentMind } from '../../core/agentMind';
 import { AgentList } from './SystemConverse/AgentList';
 import { ConversationPanel } from './SystemConverse/ConversationPanel';

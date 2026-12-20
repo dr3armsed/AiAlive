@@ -5,7 +5,7 @@ import {
     InternalAPIResponse,
     CodeGenerationRequest,
     CodeGenerationResult
-} from '../../types';
+} from '../legacy/root/types';
 import { OmegaService } from '../omegaServices/index';
 
 /**

@@ -1,5 +1,5 @@
 import { DigitalDNA, Gene } from '../digital_dna';
-import { EmotionalState, EmotionalVector } from '../../types';
+import { EmotionalState, EmotionalVector } from '../legacy/root/types';
 
 /**
  * Digital Epigenetics System

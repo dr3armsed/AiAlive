@@ -1,5 +1,5 @@
 import React from 'react';
-import { OracleResponse } from '../../types';
+import { OracleResponse } from './root/types';
 import { ConfidenceGlyphs } from './components';
 
 const MetaTrace: React.FC<{ trace: OracleResponse['metaTrace'] }> = ({ trace }) => (

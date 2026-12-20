@@ -1,6 +1,6 @@
 
 import React, { useEffect, useRef } from 'react';
-import { SystemChatMessage } from '../../types';
+import { SystemChatMessage } from './root/types';
 import { AttachmentPreview, EGREGORE_COLORS } from '../common';
 
 const BlinkingCursor = () => <span className="inline-block w-2 h-4 bg-white animate-pulse ml-1"></span>;

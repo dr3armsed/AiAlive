@@ -1,4 +1,4 @@
-import { EmotionalVector, EmotionalState } from '../../types';
+import { EmotionalVector, EmotionalState } from '../legacy/root/types';
 import { EmotionCore } from './emotion_core';
 import { EMOTION_LEXICON } from './emotion_lexicon';
 import { DigitalDNA } from '../../digital_dna/digital_dna';

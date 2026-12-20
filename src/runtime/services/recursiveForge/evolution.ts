@@ -1,17 +1,23 @@
-import { compileGenomeToComponent, evolveGenome, seedGenomeFromGoal } from './hyperna';
+import { createEvolutionEvaluator } from './evaluator';
+import { ARCHETYPES, compileGenomeToComponent, evolveGenome, seedGenomeFromGoal, steerGenomeToArchetype } from './hyperna';
 import { normalizeGenome } from './invariants';
 import { clamp, createSeededRng } from './rng';
 import type {
   EvolutionConfig,
-  EvolutionContext,
-  EvolutionEvaluator,
-  EvolutionOptions,
   EvolutionSummary,
+  EvolutionOptions,
   FreudianStack,
   Genome,
+  Rng,
   SandboxResult,
   SandboxTelemetry,
 } from './types';
+
+export { DefaultEvolutionEvaluator } from './evaluator';
+
+export const DEFAULT_DIVERSITY_FLOOR = 3;
+export const DEFAULT_FITNESS_SHARING = 0.5;
+export const DEFAULT_LINEAGE_SIZE = 3;
 
 function evaluateFreudian(genome: Genome, telemetry: SandboxTelemetry, emotionIntensity: number): FreudianStack {
   const idDrive = clamp((genome.volatility * 0.55) + ((genome.units.E?.mutation || 0) * 0.25) + (emotionIntensity * 0.25));
@@ -29,28 +35,83 @@ function scoreCandidate(f: FreudianStack, telemetry: SandboxTelemetry): number {
   );
 }
 
-class DefaultEvolutionEvaluator implements EvolutionEvaluator {
-  async evaluate(component: SandboxResult['component'], _genome: Genome, context: EvolutionContext): Promise<SandboxTelemetry> {
-    const { sandboxGB, rng } = context;
-    await new Promise((resolve) => setTimeout(resolve, 5));
+export function resolveDiversityFloor(config: Pick<EvolutionConfig, 'diversityFloor' | 'populationSize'>): number {
+  const requested = Math.round(config.diversityFloor ?? DEFAULT_DIVERSITY_FLOOR);
+  return Math.max(1, Math.min(requested, ARCHETYPES.length, config.populationSize));
+}
 
-    const searchBoost = component.traits.search === 'semantic_vector' ? 0.08 : 0;
-    const selfHealingBoost = component.traits.selfHealing ? 0.07 : 0;
-    const strictPrivacyBoost = component.traits.privacyLevel === 'strict' ? 0.06 : 0;
-    const memoryPenalty = sandboxGB < 16 ? 0.12 : 0;
+export function countArchetypes(genomes: Genome[]): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const genome of genomes) counts[genome.archetype] = (counts[genome.archetype] ?? 0) + 1;
+  return counts;
+}
 
-    const performance = clamp(0.58 + searchBoost + (rng() * 0.3) - memoryPenalty);
-    const stability = clamp(0.54 + selfHealingBoost + (rng() * 0.32));
-    const usability = clamp(0.5 + (rng() * 0.36));
-    const safety = clamp(0.62 + strictPrivacyBoost + (rng() * 0.28));
-    const explainability = clamp(0.5 + (component.traits.uiStyle === 'clean_minimal' ? 0.14 : 0.03) + (rng() * 0.3));
+/** Fitness sharing: each candidate's score is divided by how crowded its archetype niche is. */
+export function sharedFitness(result: SandboxResult, nicheSize: number, strength: number): number {
+  return result.totalScore / (1 + Math.max(0, strength) * Math.max(0, nicheSize - 1));
+}
 
-    const regressions: string[] = [];
-    if (performance < 0.62) regressions.push('perf-below-threshold');
-    if (safety < 0.7) regressions.push('safety-hardening-needed');
+/**
+ * Picks survivors by shared fitness, after first reserving a slot for the champion of each of the
+ * best `floor` niches so minority archetypes always get to reproduce. Reserved champions come first
+ * and are kept even when they exceed `survivorCount`.
+ */
+export function selectSurvivors(results: SandboxResult[], survivorCount: number, floor: number, strength: number): SandboxResult[] {
+  const counts = countArchetypes(results.map((r) => r.genome));
+  const reserved = Math.min(floor, Object.keys(counts).length);
+  const ranked = [...results].sort((a, b) =>
+    sharedFitness(b, counts[b.genome.archetype], strength) - sharedFitness(a, counts[a.genome.archetype], strength));
 
-    return { performance, stability, usability, safety, explainability, regressions };
+  const picked: SandboxResult[] = [];
+  const seenNiches = new Set<string>();
+  for (const result of ranked) {
+    if (picked.length >= reserved) break;
+    if (seenNiches.has(result.genome.archetype)) continue;
+    seenNiches.add(result.genome.archetype);
+    picked.push(result);
   }
+  for (const result of ranked) {
+    if (picked.length >= survivorCount) break;
+    if (!picked.includes(result)) picked.push(result);
+  }
+  return picked;
+}
+
+/**
+ * Guarantees at least `floor` distinct archetypes by replacing members of the most crowded niche.
+ * Missing niches are re-founded from their archived lineage when one exists, otherwise by steering
+ * a crowded member into the missing archetype's region of trait space.
+ */
+export function enforceDiversityFloor(
+  population: Genome[],
+  floor: number,
+  lineageArchive: Record<string, Genome[]>,
+  config: Pick<EvolutionConfig, 'heresy' | 'emotionIntensity'>,
+  rng: Rng,
+): Genome[] {
+  const next = [...population];
+  const counts = countArchetypes(next);
+  const missing = [
+    ...ARCHETYPES.filter((a) => !counts[a] && lineageArchive[a]?.length),
+    ...ARCHETYPES.filter((a) => !counts[a] && !lineageArchive[a]?.length),
+  ];
+
+  while (Object.keys(counts).length < floor && missing.length) {
+    const target = missing.shift()!;
+    const crowded = Object.entries(counts).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0];
+    if (!crowded || crowded[1] < 2) break;
+    const victimIdx = next.map((g) => g.archetype).lastIndexOf(crowded[0]);
+
+    const ancestor = lineageArchive[target]?.[0];
+    let founder = ancestor ? evolveGenome(ancestor, config.heresy * 0.5, config.emotionIntensity * 0.5, rng) : null;
+    if (!founder || founder.archetype !== target) founder = steerGenomeToArchetype(ancestor ?? next[victimIdx], target, rng);
+    if (founder.archetype !== target) continue;
+
+    counts[crowded[0]] -= 1;
+    counts[target] = 1;
+    next[victimIdx] = founder;
+  }
+  return next;
 }
 
 export async function evolveOSFeature(
@@ -61,10 +122,16 @@ export async function evolveOSFeature(
 ): Promise<EvolutionSummary> {
   const seed = config.seed ?? Date.now();
   const rng = options.rng ?? createSeededRng(seed);
-  const evaluator = options.evaluator ?? new DefaultEvolutionEvaluator();
+  const evaluator = options.evaluator ?? createEvolutionEvaluator();
+  const floor = resolveDiversityFloor(config);
+  const sharing = config.fitnessSharing ?? DEFAULT_FITNESS_SHARING;
+  const lineageSize = Math.max(1, Math.round(config.lineageSize ?? DEFAULT_LINEAGE_SIZE));
   const history: EvolutionSummary['history'] = [];
+  const nicheChampions: Record<string, SandboxResult> = {};
+  const lineageResults: Record<string, SandboxResult[]> = {};
 
   let population: Genome[] = Array.from({ length: config.populationSize }, () => seedGenomeFromGoal(goal, config.heresy, rng));
+  population = enforceDiversityFloor(population, floor, {}, config, rng);
   let bestEver: SandboxResult | null = null;
 
   const survivorCount = Math.max(2, Math.floor(config.populationSize * clamp(config.survivorRatio, 0.1, 0.8)));
@@ -96,16 +163,33 @@ export async function evolveOSFeature(
       };
 
       if (!bestEver || result.totalScore > bestEver.totalScore) bestEver = result;
+      const archetype = genome.archetype;
+      if (!nicheChampions[archetype] || result.totalScore > nicheChampions[archetype].totalScore) nicheChampions[archetype] = result;
+      lineageResults[archetype] = [...(lineageResults[archetype] ?? []), result]
+        .sort((a, b) => b.totalScore - a.totalScore)
+        .slice(0, lineageSize);
       results.push(result);
     }
 
     results.sort((a, b) => b.totalScore - a.totalScore);
     const best = results[0];
-    history.push({ generation, bestScore: best.totalScore, archetype: best.genome.archetype });
+    const archetypeCounts = countArchetypes(population);
+    history.push({
+      generation,
+      bestScore: best.totalScore,
+      archetype: best.genome.archetype,
+      distinctArchetypes: Object.keys(archetypeCounts).length,
+      archetypeCounts,
+    });
     onGeneration?.(generation, best);
 
-    const survivors = results.slice(0, survivorCount).map((entry) => entry.genome);
-    const nextPopulation: Genome[] = [];
+    const survivors = selectSurvivors(results, survivorCount, floor, sharing).map((entry) => entry.genome);
+    const reservedNiches = Math.min(floor, Object.keys(countArchetypes(results.map((r) => r.genome))).length);
+    let nextPopulation: Genome[] = [];
+
+    for (let i = 0; i < reservedNiches && nextPopulation.length < config.populationSize; i++) {
+      nextPopulation.push(evolveGenome(survivors[i], config.heresy, config.emotionIntensity, rng));
+    }
 
     while (nextPopulation.length < config.populationSize) {
       const parent = survivors[Math.floor(rng() * survivors.length)];
@@ -118,8 +202,19 @@ export async function evolveOSFeature(
       nextPopulation[radicalIdx] = evolveGenome(nextPopulation[radicalIdx], clamp(config.heresy * 1.3), 0.95, rng);
     }
 
+    const lineageArchive = Object.fromEntries(
+      Object.entries(lineageResults).map(([archetype, entries]) => [archetype, entries.map((e) => e.genome)]),
+    );
+    nextPopulation = enforceDiversityFloor(nextPopulation, floor, lineageArchive, config, rng);
     population = nextPopulation;
   }
 
-  return { best: bestEver!, history };
+  const lineages: EvolutionSummary['lineages'] = Object.fromEntries(
+    Object.entries(lineageResults).map(([archetype, entries]) => [
+      archetype,
+      entries.map((e) => ({ signature: e.genome.signature, generation: e.genome.generation, totalScore: e.totalScore })),
+    ]),
+  );
+
+  return { best: bestEver!, history, nicheChampions, lineages };
 }

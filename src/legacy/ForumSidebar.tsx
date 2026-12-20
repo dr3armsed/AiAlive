@@ -1,6 +1,6 @@
 
 import React from 'react';
-import { ForumThread } from '../../types';
+import { ForumThread } from './root/types';
 import { EGREGORE_COLORS } from '../common';
 
 type Props = {

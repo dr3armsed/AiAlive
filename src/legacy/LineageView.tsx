@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { StoredReplica } from '../../types';
+import { StoredReplica } from './root/types';
 import * as DnaManager from '../../digital_dna/replica_manager';
 import { EGREGORE_COLORS } from '../common';
 

@@ -1,5 +1,5 @@
 import React, { useRef, useEffect } from 'react';
-import { ConsoleMessageContent } from '../../types';
+import { ConsoleMessageContent } from './root/types';
 import { LoadingBubble } from '../common';
 import { OracleResponseBubble } from './OracleResponseBubble';
 

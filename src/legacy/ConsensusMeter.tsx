@@ -1,6 +1,6 @@
 
 import React, { useMemo } from 'react';
-import { ForumThread } from '../../types';
+import { ForumThread } from './root/types';
 
 export const ConsensusMeter = ({ thread }: { thread: ForumThread }) => {
     const stats = useMemo(() => {

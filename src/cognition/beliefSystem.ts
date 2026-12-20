@@ -1,4 +1,5 @@
 import { BeliefRecord, RetractionInfo } from '../types';
+import { adjustConfidence } from '../runtime/services/recursiveForge/outcomeFeedback';
 
 export class BeliefSystem {
     private beliefs: Map<string, BeliefRecord> = new Map();
@@ -34,6 +35,16 @@ export class BeliefSystem {
             return updatedBelief;
         }
         return undefined;
+    }
+
+    /** Validates a belief against an observed outcome: conviction drops on contradiction, rises on confirmation. */
+    recordOutcome(id: string, confirmed: boolean, source = 'outcome'): BeliefRecord | undefined {
+        const belief = this.beliefs.get(id);
+        if (!belief) return undefined;
+        return this.updateBelief(id, {
+            conviction: adjustConfidence(belief.conviction, confirmed),
+            evidence: [...(belief.evidence ?? []), `${confirmed ? 'confirmed' : 'contradicted'}:${source}`],
+        });
     }
 
     retractBelief(id: string, reason: string): RetractionInfo | null {

@@ -1,6 +1,6 @@
 
 import { DigitalDNA } from "../../digital_dna/digital_dna";
-import { PhylogenyNode } from "../../types";
+import { PhylogenyNode } from "../legacy/root/types";
 import { checksum_dna } from "../../digital_dna/engine";
 
 export class Phylogeny {

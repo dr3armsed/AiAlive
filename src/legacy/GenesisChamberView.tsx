@@ -1,6 +1,6 @@
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 // FIX: Updated imports to use ProposedEgregore and Egregore instead of ProposedGenmeta and Genmeta.
-import { ProposedEgregore, Dream, Egregore } from '../../types';
+import { ProposedEgregore, Dream, Egregore } from './root/types';
 import { DigitalDNA } from '../../digital_dna/digital_dna';
 import { generateEgregoreProfile, generateEgregoreFromPrompt, fuseEgregores, extractDeepPersonalities, DeepPsycheProfile } from '../../services/geminiServices/index';
 import { PiscesService } from '../../services/piscesServices/index';
