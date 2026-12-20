@@ -31,26 +31,25 @@ export function extractCodeBlocks(text: string): CodeBlock[] {
   return blocks;
 }
 
-function bracketDelta(line: string): number {
-  const stripped = line.replace(/(["'`])(?:\\.|(?!\1).)*\1/g, '').replace(/\/\/.*$/, '');
-  return (stripped.match(/[([{]/g)?.length ?? 0) - (stripped.match(/[)\]}]/g)?.length ?? 0);
+const TEST_CALL = /\btest\s*\(/;
+
+function isTestBlock(block: CodeBlock): boolean {
+  return TEST_CALL.test(block.code) && !/^\s*export\b/m.test(block.code);
 }
 
-/** Separates top-level `test(...)` calls from implementation code inside one fenced block. */
-export function splitTests(code: string): { code: string; tests: string } {
-  const codeLines: string[] = [];
-  const testLines: string[] = [];
-  let depth = 0;
-  for (const line of code.split('\n')) {
-    if (depth > 0 || /^test\s*\(/.test(line)) {
-      testLines.push(line);
-      depth = Math.max(0, depth + bracketDelta(line));
-    } else {
-      codeLines.push(line);
-    }
-  }
-  return { code: codeLines.join('\n').trim(), tests: testLines.join('\n').trim() };
-}
+/** Lets implementation fences that also contain `test(...)` calls register them for the sandbox runner. */
+const INLINE_TEST_PRELUDE = [
+  'var __selfModTests = [];',
+  'function test(name, fn) { __selfModTests.push([String(name), fn]); }',
+  'var assert = {',
+  "  ok: function (v, m) { if (!v) throw new Error(m || 'assert.ok failed'); },",
+  "  equal: function (a, b, m) { if (a !== b) throw new Error(m || ('expected ' + JSON.stringify(a) + ' to equal ' + JSON.stringify(b))); },",
+  "  deepEqual: function (a, b, m) { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(m || 'deepEqual failed'); },",
+  "  throws: function (fn, m) { var threw = false; try { fn(); } catch (e) { threw = true; } if (!threw) throw new Error(m || 'expected throw'); }",
+  '};',
+].join('\n');
+const INLINE_TEST_EXPORT = 'exports.__selfModTests = __selfModTests;';
+const INLINE_TEST_FORWARD = '(mod.__selfModTests || []).forEach(function (c) { test(c[0], c[1]); });';
 
 /** Rewrites ES module `export` syntax to CommonJS assignments the sandbox understands. */
 export function toSandboxScript(code: string): { code: string; exports: string[] } {
@@ -63,16 +62,19 @@ export function toSandboxScript(code: string): { code: string; exports: string[]
     names.push(name);
     return `${indent}${kind} ${name}`;
   });
+  const listed: Array<[string, string]> = [];
   out = out.replace(/^(\s*)export\s*\{([^}]*)\}\s*;?[ \t]*$/gm, (_m, indent: string, list: string) => {
-    const assigns = list.split(',').map((part) => part.trim()).filter(Boolean).map((part) => {
+    for (const part of list.split(',').map((x) => x.trim()).filter(Boolean)) {
       const [local, exported = local] = part.split(/\s+as\s+/).map((x) => x.trim());
-      names.push(exported);
-      return `exports.${exported} = ${local};`;
-    });
-    return indent + assigns.join(' ');
+      listed.push([exported, local]);
+    }
+    return indent;
   });
-  const tail = names.filter((n) => n !== 'default' && !new RegExp(`exports\\.${n} = `).test(out))
-    .map((n) => `exports.${n} = ${n};`).join('\n');
+  const tail = [
+    ...names.filter((n) => n !== 'default').map((n) => `exports.${n} = ${n};`),
+    ...listed.map(([exported, local]) => `exports.${exported} = ${local};`),
+  ].join('\n');
+  names.push(...listed.map(([exported]) => exported));
   return { code: tail ? `${out}\n${tail}` : out, exports: names.filter((n) => n !== 'default') };
 }
 
@@ -111,9 +113,9 @@ export async function verifySelfModification(
   for (const block of unsupported) reasons.push(`unsupported-language:${block.lang}`);
 
   const jsBlocks = blocks.filter((b) => JS_LANGS.has(b.lang));
-  const parts = jsBlocks.map((b) => ({ lang: b.lang, ...splitTests(b.code) }));
-  const testBlocks = parts.filter((b) => b.tests).map((b) => ({ lang: b.lang, code: b.tests }));
-  const codeBlocks = parts.filter((b) => b.code).map((b) => ({ lang: b.lang, code: b.code }));
+  let testBlocks = jsBlocks.filter(isTestBlock);
+  let codeBlocks = jsBlocks.filter((b) => !isTestBlock(b));
+  if (!codeBlocks.length) [codeBlocks, testBlocks] = [jsBlocks, []];
   if (!codeBlocks.length && !unsupported.length) reasons.push('only tests produced, no implementation');
 
   const evaluator = options.evaluator ?? new CodeAnalysisEvaluator({ sandbox: selectSandbox() });
@@ -123,10 +125,12 @@ export async function verifySelfModification(
   let testsTotal = 0;
   if (codeBlocks.length && evaluator.sandbox) {
     const script = toSandboxScript(codeBlocks.map((b) => b.code).join('\n'));
+    const inlineTests = TEST_CALL.test(script.code);
+    const testSources = [...(inlineTests ? [INLINE_TEST_FORWARD] : []), ...testBlocks.map((b) => b.code)];
     const artifact: GeneratedArtifact = {
       language: 'js',
-      code: script.code,
-      tests: testBlocks.length ? testPrelude(script.exports) + testBlocks.map((b) => b.code).join('\n') : undefined,
+      code: inlineTests ? `${INLINE_TEST_PRELUDE}\n${script.code}\n${INLINE_TEST_EXPORT}` : script.code,
+      tests: testSources.length ? testPrelude(script.exports) + testSources.join('\n') : undefined,
       expectedExports: [],
     };
     const analysis = await evaluator.analyzeArtifact(artifact);

@@ -149,5 +149,36 @@ test('export lists and mixed code+test fences are verified', async () => {
 
   const brokenTests = await verifySelfModification(mixed.replace('assert.equal(double(2), 4);', 'assert.equal(double(2), 4;'), { evaluator });
   assert.equal(brokenTests.verified, false);
-  assert.ok(brokenTests.reasons.some((r) => r.startsWith('error:tests-parse')), brokenTests.reasons.join());
+  assert.ok(brokenTests.reasons.some((r) => r.startsWith('error:')), brokenTests.reasons.join());
+});
+
+test('test fences keep their fixtures; inline tests may be indented or contain regex parens', async () => {
+  const fixture = [
+    '```js',
+    'export const tag = (s) => s.replace(/(\\w+)/, "[$1]");',
+    '```',
+    '```js',
+    "const input = 'hello world';",
+    "test('tags first word', () => { assert.equal(tag(input), '[hello] world'); });",
+    '```',
+  ].join('\n');
+  const fx = await verifySelfModification(fixture, { evaluator });
+  assert.equal(fx.verified, true, fx.reasons.join());
+
+  const inline = [
+    '```js',
+    'export { tag };',
+    'const tag = (s) => s.replace(/(\\w+)/, "[$1]");',
+    'if (true) {',
+    "  test('indented (regex) test', () => { assert.equal(tag('a b'), '[a] b'); });",
+    '}',
+    '```',
+  ].join('\n');
+  const inl = await verifySelfModification(inline, { evaluator });
+  assert.equal(inl.verified, true, inl.reasons.join());
+  assert.equal(inl.testsPassed, 1);
+
+  const noExport = '```js\nfunction triple(x) { return x * 3; }\ntest("triples", () => { assert.equal(triple(2), 6); });\n```';
+  const ne = await verifySelfModification(noExport, { evaluator });
+  assert.equal(ne.verified, true, ne.reasons.join());
 });
