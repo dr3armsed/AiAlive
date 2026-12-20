@@ -1,6 +1,6 @@
 
 import React, { useState, useCallback } from 'react';
-import { Egregore, SSAPatchReport, TeleologyVector, ArchivistLogEntry } from '../../types';
+import { Egregore, SSAPatchReport, TeleologyVector, ArchivistLogEntry } from './root/types';
 import { AgentMind } from '../../core/agentMind';
 import { SSA } from '../../subsystems/SSA/SSA';
 import { EGREGORE_COLORS } from '../common';

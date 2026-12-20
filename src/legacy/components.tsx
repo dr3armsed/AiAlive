@@ -1,6 +1,6 @@
 import React, { useRef, useEffect, useState, useMemo } from 'react';
 import { Metacosm } from '../../core/metacosm';
-import { World, Egregore, Room, EmotionalVector, Artifact, Meme } from '../../types';
+import { World, Egregore, Room, EmotionalVector, Artifact, Meme } from './root/types';
 import { AgentMind } from '../../core/agentMind';
 import { EGREGORE_COLORS, EGREGORE_GLOW_COLORS, EMOTION_GLOW_COLORS, EMOTION_COLORS } from '../common';
 import { EgregoreOrbit } from '../world/EgregoreOrbit';

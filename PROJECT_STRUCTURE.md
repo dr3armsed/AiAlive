@@ -14,7 +14,8 @@ AiAlive/
 │   ├── logs/
 │   └── patches/
 ├── archive/
-│   └── backups/
+│   ├── backups/   # dead `-1`/`.bak` duplicates, grouped by type
+│   └── stray/     # committed shell dotfiles, logs and empty files
 ├── data/
 │   └── state/
 ├── docs/
@@ -32,11 +33,16 @@ AiAlive/
 │   ├── emotion/
 │   ├── entry/
 │   ├── legacy/
+│   │   ├── python/   # former loose root Python modules
+│   │   └── root/     # former loose root TS/TSX/JS modules (not in the app build)
 │   ├── models/
 │   ├── subroutines/
 │   └── systems/
+├── .env.example
+├── index.css
 ├── index.html
-├── index.ts
+├── index.tsx      # fallback entry; real entry is src/main.tsx
+├── main.py        # lint/tooling placeholder
 ├── package.json
 ├── tsconfig.json
 └── vite.config.ts
@@ -52,4 +58,6 @@ AiAlive/
 - Keep architecture and operational references under `docs/`.
 
 - Keep archived one-off backups under `archive/backups/` grouped by file type.
+- Keep the repository root for config and entry files only; new modules go under `src/`.
+- Never commit `.env.local`; copy `.env.example` instead.
 - Keep ad-hoc planning/reference notes under `docs/notes/`.

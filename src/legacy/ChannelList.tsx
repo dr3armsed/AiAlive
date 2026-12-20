@@ -1,5 +1,5 @@
 import React from 'react';
-import { Egregore } from '../../types';
+import { Egregore } from './root/types';
 import { EGREGORE_COLORS } from '../common';
 
 type ChannelListProps = {

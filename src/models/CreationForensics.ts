@@ -1,5 +1,5 @@
 
-import { CreativeWork, SSAForensicReport, Egregore } from "../../types";
+import { CreativeWork, SSAForensicReport, Egregore } from "../legacy/root/types";
 import { performSSAForensics } from "../../services/geminiServices/index";
 import { CreativeDataset } from "../../core/dataset/creation_history";
 

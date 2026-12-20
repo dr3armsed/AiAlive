@@ -1,7 +1,7 @@
 
 import React from 'react';
 import { AgentMind } from '../../core/agentMind';
-import { MemoryRecord, NarrativeMemory, EpochMemory } from '../../types';
+import { MemoryRecord, NarrativeMemory, EpochMemory } from './root/types';
 
 type Props = {
     agentMind: AgentMind;

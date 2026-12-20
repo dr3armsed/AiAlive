@@ -2,7 +2,7 @@ import {
     ExperientialHistory,
     ExperientialHistoryEntry,
     EmotionalVector
-} from '../../types';
+} from '../legacy/root/types';
 
 /**
  * Experiential History Service (Level 1000)

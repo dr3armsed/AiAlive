@@ -1,6 +1,6 @@
 
 import React, { useEffect, useState } from 'react';
-import { Egregore } from '../../types';
+import { Egregore } from './root/types';
 import { AgentMind } from '../../core/agentMind';
 import { EMOTION_COLORS, EMOTION_GLOW_COLORS } from '../common';
 

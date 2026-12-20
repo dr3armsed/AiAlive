@@ -1,5 +1,5 @@
 
-import { SynthesizedInstructionKey, ConversationResponse } from "../../types";
+import { SynthesizedInstructionKey, ConversationResponse } from "../legacy/root/types";
 
 const MAX_CORPUS_SIZE = 1000;
 const DECAY_RATE = 0.05; // 5% efficiency decay per cycle if unused

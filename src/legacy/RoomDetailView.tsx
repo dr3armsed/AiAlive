@@ -1,6 +1,6 @@
 
 import React, { useState } from 'react';
-import { Room, MetacosmState, Egregore, RoomAction } from '../../types';
+import { Room, MetacosmState, Egregore, RoomAction } from './root/types';
 import { EGREGORE_COLORS } from '../common';
 import { executeWorldAction } from '../../services/ariesServices/world_interventions';
 import { Metacosm } from '../../core/metacosm';

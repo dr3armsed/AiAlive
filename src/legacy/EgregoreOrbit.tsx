@@ -1,6 +1,6 @@
 
 import React, { useState, useEffect } from 'react';
-import { Egregore } from '../../types';
+import { Egregore } from './root/types';
 import { EGREGORE_COLORS, EGREGORE_GLOW_COLORS } from '../common';
 
 type Props = {
