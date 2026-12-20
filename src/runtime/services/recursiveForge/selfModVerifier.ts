@@ -46,7 +46,16 @@ export function toSandboxScript(code: string): { code: string; exports: string[]
     names.push(name);
     return `${indent}${kind} ${name}`;
   });
-  const tail = names.filter((n) => n !== 'default').map((n) => `exports.${n} = ${n};`).join('\n');
+  out = out.replace(/^(\s*)export\s*\{([^}]*)\}\s*;?[ \t]*$/gm, (_m, indent: string, list: string) => {
+    const assigns = list.split(',').map((part) => part.trim()).filter(Boolean).map((part) => {
+      const [local, exported = local] = part.split(/\s+as\s+/).map((x) => x.trim());
+      names.push(exported);
+      return `exports.${exported} = ${local};`;
+    });
+    return indent + assigns.join(' ');
+  });
+  const tail = names.filter((n) => n !== 'default' && !new RegExp(`exports\\.${n} = `).test(out))
+    .map((n) => `exports.${n} = ${n};`).join('\n');
   return { code: tail ? `${out}\n${tail}` : out, exports: names.filter((n) => n !== 'default') };
 }
 
