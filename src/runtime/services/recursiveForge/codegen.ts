@@ -42,12 +42,12 @@ export function generateFeatureArtifact(component: Omit<CompiledComponent, 'arti
       ? lines(
         '// Cosine similarity over bag-of-words vectors.',
         'function score(query, doc) {',
-        '  const q = {}; const d = {};',
-        '  for (const t of tokenize(query)) q[t] = (q[t] || 0) + 1;',
-        '  for (const t of tokenize(doc)) d[t] = (d[t] || 0) + 1;',
+        '  const q = new Map(); const d = new Map();',
+        '  for (const t of tokenize(query)) q.set(t, (q.get(t) || 0) + 1);',
+        '  for (const t of tokenize(doc)) d.set(t, (d.get(t) || 0) + 1);',
         '  let dot = 0; let qn = 0; let dn = 0;',
-        '  for (const k of Object.keys(q)) { qn += q[k] * q[k]; if (d[k]) dot += q[k] * d[k]; }',
-        '  for (const k of Object.keys(d)) dn += d[k] * d[k];',
+        '  for (const [k, v] of q) { qn += v * v; dot += v * (d.get(k) || 0); }',
+        '  for (const v of d.values()) dn += v * v;',
         '  return qn && dn ? dot / Math.sqrt(qn * dn) : 0;',
         '}',
       )
