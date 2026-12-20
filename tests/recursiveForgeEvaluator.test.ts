@@ -11,6 +11,7 @@ import {
   createEvolutionEvaluator,
   createRecursiveForge,
   createSeededRng,
+  generateFeatureArtifact,
   seedGenomeFromGoal,
   steerGenomeToArchetype,
   type CompiledComponent,
@@ -134,4 +135,14 @@ test('createRecursiveForge injects a configured evaluator into evolve()', async 
   const forge = createRecursiveForge({ seed: 11, evaluator });
   await forge.evolve('stable feature', { generations: 2, populationSize: 4, survivorRatio: 0.5, heresy: 0.5, emotionIntensity: 0.4, sandboxGB: 32 });
   assert.equal(calls, 8);
+});
+
+test('semantic search scores tokens that shadow Object.prototype keys', () => {
+  const component = realComponent();
+  const artifact = generateFeatureArtifact({ ...component, traits: { ...component.traits, search: 'semantic_vector' } });
+  const mod = { exports: {} as Record<string, () => { ingest(t: string): void; search(q: string, n: number): unknown[] }> };
+  new Function('module', 'exports', artifact.code)(mod, mod.exports);
+  const feature = mod.exports.createFeature();
+  feature.ingest('the constructor pattern for compositors');
+  assert.equal(feature.search('constructor pattern', 5).length, 1);
 });

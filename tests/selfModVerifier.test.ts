@@ -119,3 +119,35 @@ test('Genco verifier pass sets flags, records reasons and keeps the unverified c
   assert.ok(s.mesh.bg.nodes[bad.beliefId].confidence < badBelief, 'evaluator regression contradicts the belief');
   assert.equal(s.neuralBus.at(-1).event, 'self.modification_failed');
 });
+
+test('export lists and mixed code+test fences are verified', async () => {
+  const exportList = [
+    '```js',
+    'function decay(c, e, h) { return h <= 0 ? c : c * Math.pow(0.5, e / h); }',
+    'const half = (c) => c / 2;',
+    'export { decay, half as halve };',
+    '```',
+    '```js',
+    "test('list export', () => { assert.equal(decay(0.8, 10, 10), 0.4); assert.equal(module.exports.halve(1), 0.5); });",
+    '```',
+  ].join('\n');
+  const listed = await verifySelfModification(exportList, { evaluator });
+  assert.equal(listed.verified, true, listed.reasons.join());
+  assert.equal(listed.testsPassed, 1);
+
+  const mixed = [
+    '```js',
+    'export function double(x) { return x * 2; }',
+    "test('doubles', () => {",
+    '  assert.equal(double(2), 4);',
+    '});',
+    '```',
+  ].join('\n');
+  const both = await verifySelfModification(mixed, { evaluator });
+  assert.equal(both.verified, true, both.reasons.join());
+  assert.equal(both.testsPassed, 1);
+
+  const brokenTests = await verifySelfModification(mixed.replace('assert.equal(double(2), 4);', 'assert.equal(double(2), 4;'), { evaluator });
+  assert.equal(brokenTests.verified, false);
+  assert.ok(brokenTests.reasons.some((r) => r.startsWith('error:tests-parse')), brokenTests.reasons.join());
+});

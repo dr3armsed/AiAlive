@@ -8,6 +8,7 @@ import {
   enforceDiversityFloor,
   evolveOSFeature,
   seedGenomeFromGoal,
+  selectSurvivors,
   steerGenomeToArchetype,
   type EvolutionConfig,
   type EvolutionEvaluator,
@@ -63,4 +64,16 @@ test('enforceDiversityFloor replaces only over-represented members', () => {
   const next = enforceDiversityFloor(pop, 4, {}, { heresy: 0.5, emotionIntensity: 0.5 }, rng);
   assert.equal(new Set(next.map((g) => g.archetype)).size, 4);
   assert.equal(next.filter((g) => g.archetype === 'EmergentHybrid').length, 3);
+});
+
+test('reserved niches survive even when the survivor quota is smaller than the floor', async () => {
+  const results = ['PixelKeeper', 'PixelKeeper', 'Ouroboros', 'ArchitectSage'].map((archetype, i) => ({
+    genome: steerGenomeToArchetype(seedGenomeFromGoal('x', 0.5, createSeededRng(i + 1)), archetype as (typeof ARCHETYPES)[number]),
+    totalScore: 1 - i * 0.1,
+  })) as unknown as Parameters<typeof selectSurvivors>[0];
+  const picked = selectSurvivors(results, 2, 3, 0.5);
+  assert.equal(new Set(picked.map((r) => r.genome.archetype)).size, 3);
+
+  const small = await evolveOSFeature('stable reliable safe feature', { ...base, populationSize: 4, survivorRatio: 0.5, diversityFloor: 3 }, undefined, { evaluator: monocultureEvaluator('PixelKeeper') });
+  for (const entry of small.history) assert.ok(entry.distinctArchetypes >= 3);
 });
