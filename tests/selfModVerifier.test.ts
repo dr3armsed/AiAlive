@@ -165,4 +165,11 @@ test('test fences keep their fixtures; regex .test() helpers stay in implementat
   const result = await verifySelfModification(response, { evaluator });
   assert.equal(result.verified, true, result.reasons.join());
   assert.equal(result.testsPassed, 1);
+
+  const sameLine = response.replace("const input = 'hello';\ntest(", "const input = 'hello'; test(");
+  assert.equal((await verifySelfModification(sameLine, { evaluator })).verified, true);
+
+  const commented = response.replace('export const tag', '/*\ntest(tag) example\n*/\nexport const tag');
+  const c = await verifySelfModification(commented, { evaluator });
+  assert.equal(c.verified, true, c.reasons.join());
 });

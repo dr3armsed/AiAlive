@@ -1,4 +1,4 @@
-import { CodeAnalysisEvaluator, passesVerification, type ArtifactAnalysis } from './evaluator';
+import { CodeAnalysisEvaluator, passesVerification, stripCommentsAndStrings, type ArtifactAnalysis } from './evaluator';
 import { selectSandbox } from './sandbox';
 import type { GeneratedArtifact } from './types';
 
@@ -31,12 +31,17 @@ export function extractCodeBlocks(text: string): CodeBlock[] {
   return blocks;
 }
 
-const TEST_CALL = /^\s*test\s*\(/m;
+const TEST_CALL = /(^|[;{}])\s*test\s*\(/m;
 const EXPORT = /^\s*export\b/m;
 
-/** Tests must live in their own fence: a fence with top-level `test(...)` calls and no exports. */
+/** Whether code (ignoring comments and strings) calls `test(...)` as a statement rather than e.g. `re.test(...)`. */
+function hasTestCall(code: string): boolean {
+  return TEST_CALL.test(stripCommentsAndStrings(code).code);
+}
+
+/** Tests must live in their own fence: a fence with `test(...)` calls and no exports. */
 function isTestBlock(block: CodeBlock): boolean {
-  return TEST_CALL.test(block.code) && !EXPORT.test(block.code);
+  return hasTestCall(block.code) && !EXPORT.test(block.code);
 }
 
 /** Rewrites ES module `export` syntax to CommonJS assignments the sandbox understands. */
@@ -104,7 +109,7 @@ export async function verifySelfModification(
   const testBlocks = jsBlocks.filter(isTestBlock);
   const codeBlocks = jsBlocks.filter((b) => !isTestBlock(b));
   if (!codeBlocks.length && !unsupported.length) reasons.push('only tests produced, no implementation');
-  if (codeBlocks.some((b) => TEST_CALL.test(b.code))) {
+  if (codeBlocks.some((b) => hasTestCall(b.code))) {
     reasons.push('mixed-code-and-tests: put test() calls in a separate fence from exported code');
   }
 
